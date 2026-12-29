@@ -26,20 +26,26 @@ export async function reconcileEscrowBalances(db: PrismaClient): Promise<EscrowD
   const settlements = await db.battleSettlement.findMany({
     orderBy: {settledAt: "desc"},
     take: RECENT_BATTLES_LIMIT,
-    select: {battleId: true},
+    select: {battleId: true, forfeited: true},
   });
 
   const drifted: EscrowDrift[] = [];
 
-  for (const {battleId} of settlements) {
+  for (const {battleId, forfeited} of settlements) {
     const stillPending = await db.payoutOutbox.count({
       where: {battleId, status: "pending"},
     });
     if (stillPending > 0) continue; // pas encore entièrement dispatché, trop tôt pour juger
 
     const balance = await walletClient.getSystemAccountBalance(escrowUserId(battleId), CURRENCY);
-    if (balance !== 0) {
-      logger.error(`[reconciliation] escrow:battle:${battleId} devrait être à zéro, vaut ${balance}`);
+    // Les parts non versées aux comptes supprimés restent en escrow. Celle d'une
+    // ligne annulée peut ne pas y être, si le wallet l'avait traitée avant.
+    const cancelled = await db.payoutOutbox.aggregate({
+      where: {battleId, status: "cancelled"},
+      _sum: {amount: true},
+    });
+    if (balance < 0 || balance > Number(forfeited) + Number(cancelled._sum.amount ?? 0)) {
+      logger.error(`[reconciliation] escrow:battle:${battleId} vaut un solde inattendu : ${balance}`);
       drifted.push({battleId, escrowBalance: balance});
     }
   }

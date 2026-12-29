@@ -43,6 +43,8 @@ enum PayoutStatus {
   dispatched
   failed
   dead
+  /// abandonnée parce que le compte destinataire ou débiteur a été supprimé.
+  cancelled
 }
 
 model Bet {
@@ -84,6 +86,9 @@ model BattleSettlement {
   /// Calcul figé (paris retenus, cotes, montants par gagnant) : audit et débogage,
   /// jamais relu pour recalculer — le settlement ne s'exécute qu'une fois.
   breakdown Json
+  /// Part de potTotal non versée parce que le compte bénéficiaire est supprimé :
+  /// elle reste en escrow, et la réconciliation doit l'y attendre.
+  forfeited BigInt   @default(0)
 
   @@map("battle_settlement")
 }
@@ -134,4 +139,13 @@ model PayoutOutbox {
 
   @@index([status, nextAttemptAt])
   @@map("payout_outbox")
+}
+
+/// Comptes supprimés côté auth-service (voir services/accounts). Seul l'id
+/// opaque est conservé : il interdit tout nouveau pari ou versement.
+model DeletedAccount {
+  userId    BigInt   @id
+  deletedAt DateTime @default(now())
+
+  @@map("deleted_account")
 }

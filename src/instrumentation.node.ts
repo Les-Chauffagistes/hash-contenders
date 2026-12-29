@@ -23,6 +23,9 @@ export async function startBackgroundLoops() {
   const SWEEP_INTERVAL_MS = 5_000;
   const RECONCILIATION_INTERVAL_MS = 60_000;
 
+  const {startDeletionConsumer} = await import("@/services/accounts/deletionConsumer");
+  const deletionConsumer = startDeletionConsumer(prisma);
+
   const loops = [
     startLoop("payout dispatcher", DISPATCH_INTERVAL_MS, () => dispatchOutboxBatch(prisma)),
     startLoop("sweep", SWEEP_INTERVAL_MS, () => sweepUnsettledBattles(prisma)),
@@ -31,6 +34,7 @@ export async function startBackgroundLoops() {
   ];
 
   const shutdown = async () => {
+    deletionConsumer?.stop();
     await Promise.all(loops.map((loop) => loop.stop()));
     await prisma.$disconnect();
     await shutdownTracing();

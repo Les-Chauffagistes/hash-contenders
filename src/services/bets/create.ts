@@ -5,6 +5,7 @@ import {decodeAccessToken} from "@/server/auth";
 import {BetContext, CreateBetSchema, CURRENCY} from "@/services/bets/baseBet";
 import {getBetHandler} from "@/services/bets/registry";
 import {
+    AccountDeletedError,
     BattleFinishedError,
     BattleNotFoundError,
     BetCreationError,
@@ -14,6 +15,7 @@ import {
     InvalidBetDataError,
     InvalidBetTypeError
 } from "@/services/bets/errors";
+import {isAccountDeleted, lockAccountDeletionsShared} from "@/services/accounts/deletedAccounts";
 import { escrowUserId } from "@/services/payouts/escrow";
 import { betDebitKey } from "@/services/payouts/idempotencyKeys";
 import {withTraceContext, type Context} from "@chauffagistes/cmn/tracing";
@@ -69,6 +71,10 @@ export async function submitBet(db: PrismaClient, data: z.infer<typeof CreateBet
         submission: data,
     };
 
+    // Le token reste valide quelques minutes après la suppression du compte.
+    // Refus anticipé ici, et re-vérification sous verrou dans la transaction.
+    if (await isAccountDeleted(db, ctx.userId)) throw new AccountDeletedError();
+
     await handler.checkPreconditions(parsed.data, ctx);
 
     const battleId = data.battle_id.toString();
@@ -94,6 +100,9 @@ export async function submitBet(db: PrismaClient, data: z.infer<typeof CreateBet
     // spécialisée : pas de nouveau `Bet`, pas de nouveau débit.
     try {
         await db.$transaction(async (tx) => {
+            await lockAccountDeletionsShared(tx);
+            if (await isAccountDeleted(tx, ctx.userId)) throw new AccountDeletedError();
+
             if (handler.findEditableBet) {
                 // Sérialise les soumissions concurrentes du même utilisateur pour
                 // ce (type, battle) : ferme la fenêtre de course entre la lecture
@@ -170,7 +179,7 @@ export async function submitBet(db: PrismaClient, data: z.infer<typeof CreateBet
             db.bet.update({where: {id: storedBetId!}, data: {status: "void"}}),
             db.payoutOutbox.update({
                 where: {idempotencyKey},
-                data: {status: "failed", lastError: "insufficient balance"},
+                data: {status: "failed", lastError: "wallet refused (400): insufficient balance or account deleted"},
             }),
         ]);
         throw new EscrowDebitFailedError();

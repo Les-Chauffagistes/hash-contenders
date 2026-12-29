@@ -29,6 +29,7 @@ import {getBattleStatus} from "@/clients/referee";
 import {InsufficientCoinsError} from "@chauffagistes/cmn";
 import {decodeAccessToken} from "@/server/auth";
 import {
+  AccountDeletedError,
   BattleFinishedError,
   BetCreationError,
   BettingClosedError,
@@ -65,6 +66,9 @@ type TransactionMock = {
   payoutOutbox: {
     create: ReturnType<typeof vi.fn>;
   };
+  deletedAccount: {
+    findUnique: ReturnType<typeof vi.fn>;
+  };
   $executeRaw: ReturnType<typeof vi.fn>;
 };
 
@@ -83,10 +87,16 @@ function createDb() {
     payoutOutbox: {
       create: vi.fn().mockResolvedValue(undefined),
     },
+    deletedAccount: {
+      findUnique: vi.fn().mockResolvedValue(null),
+    },
     $executeRaw: vi.fn().mockResolvedValue(undefined),
   };
 
   const db = {
+    deletedAccount: {
+      findUnique: vi.fn().mockResolvedValue(null),
+    },
     bet: {
       findUnique: vi.fn().mockResolvedValue(null),
       findFirst: vi.fn().mockResolvedValue(null),
@@ -117,6 +127,32 @@ describe("submitBet", () => {
     getUserCoins.mockResolvedValue({balance: 1_000});
     transferCoins.mockResolvedValue(undefined);
   });
+
+  it.each(["avant la transaction", "sous verrou dans la transaction"])(
+    "refuse le pari d'un compte supprimé, %s",
+    async (moment) => {
+      const {db, prisma, tx} = createDb();
+      const target = moment === "avant la transaction" ? db : tx;
+      target.deletedAccount.findUnique.mockResolvedValue({userId: BigInt(42)});
+
+      await expect(
+        submitBet(
+          prisma,
+          {
+            battle_id: 123,
+            amount: 50,
+            idempotency_key: "ea8502b9-1d07-4cbb-9224-3c3696589906", // gitleaks:allow
+            bet: {type: "betOnWinner", winner_index: 1},
+          },
+          "access-token",
+        ),
+      ).rejects.toBeInstanceOf(AccountDeletedError);
+
+      expect(tx.bet.create).not.toHaveBeenCalled();
+      expect(tx.payoutOutbox.create).not.toHaveBeenCalled();
+      expect(transferCoins).not.toHaveBeenCalled();
+    },
+  );
 
   it("refuse un type de pari inconnu avant tout accès à la base", async () => {
     const {db, prisma} = createDb();
@@ -534,7 +570,7 @@ describe("submitBet", () => {
     });
     expect(db.payoutOutbox.update).toHaveBeenCalledWith({
       where: {idempotencyKey: "bet:123:bet-id"},
-      data: {status: "failed", lastError: "insufficient balance"},
+      data: {status: "failed", lastError: "wallet refused (400): insufficient balance or account deleted"},
     });
   });
 

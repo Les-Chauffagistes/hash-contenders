@@ -3,6 +3,7 @@ import {BET_HANDLERS} from "@/services/bets/registry";
 import {fetchBattleResult} from "@/services/settlement/battleResult";
 import {burnKey, refundKey, settleKey} from "@/services/payouts/idempotencyKeys";
 import {escrowUserId} from "@/services/payouts/escrow";
+import {forfeitDeletedShares, lockAccountDeletionsShared} from "@/services/accounts/deletedAccounts";
 
 type Breakdown = Record<
   string,
@@ -104,8 +105,13 @@ export async function settleBattle(db: PrismaClient, battleId: number | string):
       };
     }
 
+    // Les gains et remboursements d'un compte supprimé ne sont pas versés : le
+    // calcul du pot et la part des autres joueurs ne changent pas.
+    await lockAccountDeletionsShared(tx);
+    const forfeited = await forfeitDeletedShares(tx, [winningsByUser, refundsByUser]);
+
     await tx.battleSettlement.create({
-      data: {battleId: id, potTotal, breakdown: breakdown as unknown as Prisma.InputJsonValue},
+      data: {battleId: id, potTotal, forfeited, breakdown: breakdown as unknown as Prisma.InputJsonValue},
     });
 
     await Promise.all(betResults.map((bet) => tx.bet.update({where: {id: bet.id}, data: {result: bet.result}})));

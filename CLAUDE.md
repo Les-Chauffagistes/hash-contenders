@@ -27,6 +27,7 @@ Required (not committed, see `.env`). Read server-side via `process.env` / `src/
 - `COINS_API_URL`, `COINS_API_KEY` — wallet/coins service used for bet escrow and payouts
 - `BETS_CURRENCY` — currency code used by the betting system
 - `BITCOIN_API_URL`
+- `AUTH_SERVICE_URL`, `DELETION_TOKEN` (Swarm secret `deletion_token`) — optional, server only: account deletion follow-up (`src/services/accounts/`); disabled unless both are set
 - `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` — Cloudflare Turnstile captcha (gates coin claims / bet creation)
 - `DATABASE_URL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, `POSTGRES_PORT` — local Postgres backing the bets/escrow database (see `prisma/`)
 

@@ -1,6 +1,7 @@
 import {submitBet} from "@/services/bets/create";
 import {CreateBetSchema} from "@/services/bets/baseBet";
 import {
+    AccountDeletedError,
     BattleFinishedError,
     BattleNotFoundError,
     BetCreationError,
@@ -34,6 +35,7 @@ export const POST = withRequestLogging(async (request: Request) => {
     try {
         await submitBet(prisma, bet.data, access_token, parentCtx);
     } catch (e) {
+        if (e instanceof AccountDeletedError) return NextResponse.json({error: "Ce compte a été supprimé"}, {status: 403});
         if (e instanceof BattleNotFoundError) return NextResponse.json({error: "Bataille introuvable"}, {status: 404});
         if (e instanceof BattleFinishedError) return NextResponse.json({error: "La bataille est déjà terminée"}, {status: 409});
         if (e instanceof BettingClosedError) return NextResponse.json({error: "Les paris sont clos, la bataille a démarré"}, {status: 409});

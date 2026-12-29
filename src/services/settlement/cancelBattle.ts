@@ -1,6 +1,7 @@
 import {Prisma, PrismaClient} from "@/generated/prisma/client";
 import {BET_HANDLERS} from "@/services/bets/registry";
 import {refundKey} from "@/services/payouts/idempotencyKeys";
+import {forfeitDeletedShares, lockAccountDeletionsShared} from "@/services/accounts/deletedAccounts";
 
 type Breakdown = Record<string, Record<string, number>>;
 
@@ -58,6 +59,9 @@ export async function cancelBattle(db: PrismaClient, battleId: number | string):
     await tx.battleRefund.create({
       data: {battleId: id, breakdown: breakdown as unknown as Prisma.InputJsonValue},
     });
+
+    await lockAccountDeletionsShared(tx);
+    await forfeitDeletedShares(tx, [refundsByUser]);
 
     await Promise.all(
       [...refundsByUser].map(([userId, amount]) =>

@@ -9,6 +9,7 @@ import { getBetType } from "@/app/bets/betTypes";
 import { submitBet } from "@/services/bets/create";
 import { CreateBetSchema } from "@/services/bets/baseBet";
 import {
+    AccountDeletedError,
     BattleFinishedError,
     BattleNotFoundError,
     BetCreationError,
@@ -95,6 +96,7 @@ async function submitCreateBet(formData: FormData, parentCtx: Context): Promise<
     } catch (e) {
         // Levée par decodeAccessToken avant toute écriture : rejouable côté client.
         if (e instanceof UnauthorizedError) return { errors: { _form: "Session expirée" }, authExpired: true };
+        if (e instanceof AccountDeletedError) return { errors: { _form: "Ce compte a été supprimé" } };
         if (e instanceof BattleNotFoundError) return { errors: { _form: "Bataille introuvable" } };
         if (e instanceof BattleFinishedError) return { errors: { _form: "La bataille est déjà terminée" } };
         if (e instanceof BettingClosedError) return { errors: { _form: "Les paris sont clos, la bataille a démarré" } };

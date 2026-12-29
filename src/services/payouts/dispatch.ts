@@ -4,11 +4,13 @@ import {WalletAPIClient, InsufficientCoinsError} from "@chauffagistes/cmn";
 import {escrowUserId} from "@/services/payouts/escrow";
 import {parseBetDebitKey} from "@/services/payouts/idempotencyKeys";
 import {logger} from "@/lib/logger";
+import {cancelUnpaidPayouts, isAccountDeleted} from "@/services/accounts/deletedAccounts";
 
 const walletClient = new WalletAPIClient(process.env.COINS_API_URL!, process.env.COINS_API_KEY!);
 
 const BATCH_SIZE = 50;
 const MAX_ATTEMPTS = 10;
+const REFUSED = "wallet refused (400)";
 
 type PayoutDirection = "debit_to_escrow" | "escrow_to_winner" | "escrow_to_refund" | "escrow_to_burn";
 
@@ -80,6 +82,13 @@ export async function dispatchOutboxBatch(db: PrismaClient): Promise<number> {
 }
 
 async function dispatchRow(tx: Prisma.TransactionClient, row: OutboxRow): Promise<void> {
+  // Compte supprimé entre l'enregistrement de la suppression et l'annulation de
+  // ses lignes : aucun appel wallet, qui le refuserait de toute façon.
+  if (await isAccountDeleted(tx, row.userId)) {
+    await cancelUnpaidPayouts(tx, {id: row.id});
+    return;
+  }
+
   try {
     if (row.direction === "escrow_to_burn") {
       // Pas de contrepartie : `userId` porte déjà le compte escrow dont le
@@ -105,8 +114,16 @@ async function dispatchRow(tx: Prisma.TransactionClient, row: OutboxRow): Promis
       });
     }
   } catch (e) {
+    // Le client wallet rend InsufficientCoinsError pour tout 400, y compris
+    // "account deleted". Un débit refusé est définitif dans les deux cas. Un
+    // versement depuis l'escrow ne doit pas manquer de fonds : on le rejoue
+    // (MAX_ATTEMPTS) le temps que la suppression du compte arrive et l'annule.
     if (e instanceof InsufficientCoinsError) {
-      await markDefinitiveFailure(tx, row);
+      if (row.direction === "debit_to_escrow") {
+        await markDefinitiveFailure(tx, row);
+      } else {
+        await markTransientFailure(tx, row, new Error(`${REFUSED}: escrow balance or account deleted`));
+      }
       return;
     }
     await markTransientFailure(tx, row, e);
@@ -135,28 +152,20 @@ async function confirmBet(tx: Prisma.TransactionClient, idempotencyKey: string):
   });
 }
 
-/** Rejet définitif du wallet (solde insuffisant) : état terminal, jamais de retry. */
+/** Débit refusé par le wallet : état terminal, jamais de retry. */
 async function markDefinitiveFailure(tx: Prisma.TransactionClient, row: OutboxRow): Promise<void> {
   await tx.payoutOutbox.update({
     where: {id: row.id},
-    data: {status: "failed", lastError: "insufficient balance"},
+    data: {status: "failed", lastError: `${REFUSED}: insufficient balance or account deleted`},
   });
 
-  if (row.direction === "debit_to_escrow") {
-    const parsed = parseBetDebitKey(row.idempotencyKey);
-    if (parsed) {
-      await tx.bet.updateMany({
-        where: {id: parsed.betId, status: "pending"},
-        data: {status: "void"},
-      });
-    }
-    return;
+  const parsed = parseBetDebitKey(row.idempotencyKey);
+  if (parsed) {
+    await tx.bet.updateMany({
+      where: {id: parsed.betId, status: "pending"},
+      data: {status: "void"},
+    });
   }
-
-  // Un escrow_to_winner/refund/burn refusé pour solde insuffisant signifie
-  // que l'escrow de la bataille n'a pas ce qu'il devrait avoir : ce n'est pas
-  // un cas attendu, la réconciliation (Phase 6) est censée l'avoir détecté avant.
-  logger.error(`[payoutOutbox] solde escrow insuffisant pour la ligne ${row.id} (${row.direction})`, row);
 }
 
 /** Erreur réseau/timeout/panne wallet : transitoire, on rejoue plus tard avec la même clé. */

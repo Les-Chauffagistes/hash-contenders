@@ -10,3 +10,4 @@ export class EscrowDebitFailedError extends BetError {}
 export class BetCreationError extends BetError {}
 export class InvalidBetTypeError extends BetError {}
 export class InvalidBetDataError extends BetError {}
+export class AccountDeletedError extends BetError {}
